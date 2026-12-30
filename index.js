@@ -13,6 +13,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ActivityType,
+  Partials,
 } = require('discord.js');
 
 const token = process.env.DISCORD_TOKEN;
@@ -21,7 +22,14 @@ if (!token) {
   process.exit(1);
 }
 
+// Full active DM reply ONLY for these two accounts. Everyone else is ignored.
+const ALLOWED_DM_IDS = new Set([
+  '1426988198692913363', // Rafi
+  '1462853359714308340', // Madara_1ea
+]);
+
 const client = new Client({
+  partials: [Partials.Channel],
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
@@ -40,41 +48,60 @@ const commands = [
     .setDescription('Show an embed message with buttons'),
 ].map((c) => c.toJSON());
 
-client.once('ready', async () => {
-  console.log(`ULTRON online as ${client.user.tag}`);
-
-  // Rich presence: Playing HavenCraft
-  // Large image uses the "havencraft" art asset uploaded in the
-  // Discord Developer Portal (Rich Presence > Art Assets).
-  try {
-    client.ws.broadcast({
-      op: 3,
-      d: {
-        since: null,
-        activities: [
-          {
-            name: 'HavenCraft',
-            type: ActivityType.Playing,
-            details: 'Season 7 is LIVE',
-            state: 'mc.hvnbd.net',
-            application_id: client.user.id,
-            assets: {
-              large_image: 'havencraft',
-              large_text: 'HavenCraft',
-            },
+// Rich presence: Playing HavenCraft (type 0), never Watching.
+// Large image uses the "havencraft" art asset uploaded in the
+// Discord Developer Portal (Rich Presence > Art Assets).
+// Sent raw on every shard because discord.js setPresence strips
+// details/state/assets. Re-asserted on ready/resume and every
+// minute so a reconnect can never leave an old presence behind.
+function setUltronPresence() {
+  if (!client.user) return;
+  const payload = {
+    op: 3,
+    d: {
+      since: null,
+      activities: [
+        {
+          name: 'HavenCraft',
+          type: 0, // Playing
+          details: 'Season 7 is LIVE',
+          state: 'mc.hvnbd.net',
+          application_id: client.user.id,
+          assets: {
+            large_image: 'havencraft',
+            large_text: 'HavenCraft',
           },
-        ],
-        status: 'online',
-        afk: false,
-      },
-    });
+        },
+      ],
+      status: 'online',
+      afk: false,
+    },
+  };
+  let sent = false;
+  try {
+    for (const shard of client.ws.shards.values()) {
+      shard.send(payload);
+      sent = true;
+    }
   } catch (err) {
-    console.error('Rich presence failed, using simple presence:', err.message);
+    console.error('Raw presence send failed:', err.message);
+  }
+  if (!sent) {
     client.user.setPresence({
       status: 'online',
       activities: [{ name: 'HavenCraft', type: ActivityType.Playing }],
     });
   }
+  console.log('Presence set: Playing HavenCraft');
+}
+
+client.on('shardResume', () => setUltronPresence());
+client.on('shardReady', () => setUltronPresence());
+setInterval(setUltronPresence, 60 * 1000);
+
+client.once('ready', async () => {
+  console.log(`ULTRON online as ${client.user.tag}`);
+  setUltronPresence();
 
   // Register slash commands in every server the bot is in (instant),
   // instead of global registration which can take up to an hour.
@@ -92,11 +119,71 @@ client.once('ready', async () => {
   }
 });
 
-// Message listener: log messages (brain stays in Muse, body only reports)
-client.on('messageCreate', (message) => {
+// Pending confirmations: messageId -> { action, userId, expiresAt }
+// Only the allowed DM user who asked can confirm; everyone else ignored.
+const pendingConfirms = new Map();
+const CONFIRM_TTL_MS = 5 * 60 * 1000;
+
+async function askConfirm(message, action, prompt) {
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`confirm:${action}`)
+      .setLabel('Confirm')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`cancel:${action}`)
+      .setLabel('Cancel')
+      .setStyle(ButtonStyle.Danger)
+  );
+  const sent = await message.reply({ content: prompt, components: [row] });
+  pendingConfirms.set(sent.id, {
+    action,
+    userId: message.author.id,
+    expiresAt: Date.now() + CONFIRM_TTL_MS,
+  });
+  return sent;
+}
+
+// DM reply: full active ONLY in DM with Rafi / Madara_1ea.
+// Guild messages and every other user are ignored (log only, no reply).
+// Brain replies come from Muse later; this body acknowledges + handles
+// simple commands so nothing goes unanswered.
+client.on('messageCreate', async (message) => {
   if (message.author.bot) return;
   const where = message.guild ? `#${message.channel.name}` : 'DM';
   console.log(`[${where}] ${message.author.tag}: ${message.content}`);
+
+  if (message.guild) return; // never auto-reply in servers
+  if (!ALLOWED_DM_IDS.has(message.author.id)) return; // ignore everyone else
+
+  const text = (message.content || '').trim();
+  const lower = text.toLowerCase();
+
+  try {
+    if (lower === 'ping') {
+      await message.reply(`Pong. Latency: ${client.ws.ping}ms. I am online.`);
+    } else if (lower === 'help' || lower === 'commands') {
+      await message.reply(
+        'Commands:\n' +
+        '`op` - request in-game OP\n' +
+        '`ping` - check I am online\n' +
+        '`help` - this list\n' +
+        'Anything else: tell me, I will handle it.'
+      );
+    } else if (/^op\b/.test(lower)) {
+      await askConfirm(
+        message,
+        'op',
+        'Give in-game OP? Tap Confirm and join the game, I will give OP shortly.'
+      );
+    } else if (text.length === 0) {
+      await message.reply('Received. Tell me what you need.');
+    } else {
+      await message.reply('Received. I am on it, Rafi.');
+    }
+  } catch (err) {
+    console.error('DM reply error:', err.message);
+  }
 });
 
 // Slash command + button handling
@@ -131,6 +218,35 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (interaction.isButton()) {
+      // DM Confirm / Cancel buttons: allowed users only, others ignored.
+      if (/^(confirm|cancel):/.test(interaction.customId)) {
+        if (!ALLOWED_DM_IDS.has(interaction.user.id)) return;
+        const [kind, action] = interaction.customId.split(':');
+        const pending = pendingConfirms.get(interaction.message.id);
+        if (!pending || pending.action !== action || pending.userId !== interaction.user.id) {
+          await interaction.reply({ content: 'This confirmation is not for you or has expired.', ephemeral: true });
+          return;
+        }
+        pendingConfirms.delete(interaction.message.id);
+        if (Date.now() > pending.expiresAt) {
+          await interaction.update({ content: 'Confirmation expired. Ask again.', components: [] });
+          return;
+        }
+        if (kind === 'cancel') {
+          await interaction.update({ content: 'Cancelled. Nothing was done.', components: [] });
+          return;
+        }
+        // Confirmed: acknowledge here; brain executes the action.
+        if (action === 'op') {
+          await interaction.update({
+            content: 'Confirmed. OP request accepted. Join the game, I will give OP shortly. If it does not come, message me again.',
+            components: [],
+          });
+        } else {
+          await interaction.update({ content: `Confirmed: ${action}. I am on it.`, components: [] });
+        }
+        return;
+      }
       if (interaction.customId === 'demo_hello') {
         await interaction.reply({ content: `Hello, ${interaction.user.username}.`, ephemeral: true });
       }
