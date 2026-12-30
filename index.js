@@ -43,10 +43,38 @@ const commands = [
 client.once('ready', async () => {
   console.log(`ULTRON online as ${client.user.tag}`);
 
-  client.user.setPresence({
-    status: 'online',
-    activities: [{ name: 'HavenCraft', type: ActivityType.Watching }],
-  });
+  // Rich presence: Playing HavenCraft
+  // Large image uses the "havencraft" art asset uploaded in the
+  // Discord Developer Portal (Rich Presence > Art Assets).
+  try {
+    client.ws.broadcast({
+      op: 3,
+      d: {
+        since: null,
+        activities: [
+          {
+            name: 'HavenCraft',
+            type: ActivityType.Playing,
+            details: 'Season 7 is LIVE',
+            state: 'mc.hvnbd.net',
+            application_id: client.user.id,
+            assets: {
+              large_image: 'havencraft',
+              large_text: 'HavenCraft',
+            },
+          },
+        ],
+        status: 'online',
+        afk: false,
+      },
+    });
+  } catch (err) {
+    console.error('Rich presence failed, using simple presence:', err.message);
+    client.user.setPresence({
+      status: 'online',
+      activities: [{ name: 'HavenCraft', type: ActivityType.Playing }],
+    });
+  }
 
   // Register slash commands in every server the bot is in (instant),
   // instead of global registration which can take up to an hour.
