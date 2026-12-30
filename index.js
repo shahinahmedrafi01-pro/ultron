@@ -64,7 +64,7 @@ function setUltronPresence() {
         {
           name: 'HavenCraft',
           type: 0, // Playing
-          details: 'Season 7 is LIVE',
+          details: 'HavenCraft Season 7',
           state: 'mc.hvnbd.net',
           application_id: client.user.id,
           assets: {
