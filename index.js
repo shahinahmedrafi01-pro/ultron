@@ -15,6 +15,7 @@ const {
   ActivityType,
   Partials,
 } = require('discord.js');
+const { joinVoiceChannel, getVoiceConnection, VoiceConnectionStatus, entersState } = require('@discordjs/voice');
 
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
@@ -28,6 +29,9 @@ const ALLOWED_DM_IDS = new Set([
   '1462853359714308340', // Madara_1ea
 ]);
 
+const HAVENCRAFT_GUILD_ID = '1447293915165233263';
+const VOICE_LOUNGE_ID = '1447293917333819480';
+
 const client = new Client({
   partials: [Partials.Channel],
   intents: [
@@ -35,6 +39,7 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.GuildVoiceStates,
   ],
 });
 
@@ -46,6 +51,14 @@ const commands = [
   new SlashCommandBuilder()
     .setName('demo')
     .setDescription('Show an embed message with buttons'),
+  new SlashCommandBuilder()
+    .setName('joinvc')
+    .setDescription('ULTRON joins your voice channel (muted)')
+    .setDMPermission(false),
+  new SlashCommandBuilder()
+    .setName('leavevc')
+    .setDescription('ULTRON leaves the voice channel')
+    .setDMPermission(false),
 ].map((c) => c.toJSON());
 
 // Rich presence: Playing HavenCraft (type 0), never Watching.
@@ -192,6 +205,53 @@ client.on('interactionCreate', async (interaction) => {
     if (interaction.isChatInputCommand()) {
       if (interaction.commandName === 'ping') {
         await interaction.reply(`Pong! Latency: ${client.ws.ping}ms`);
+      }
+
+      if (interaction.commandName === 'joinvc') {
+        if (!interaction.guild) {
+          await interaction.reply({ content: 'Use this in a server, not DM.', ephemeral: true });
+          return;
+        }
+        let channel = interaction.member && interaction.member.voice ? interaction.member.voice.channel : null;
+        if (!channel && interaction.guild.id === HAVENCRAFT_GUILD_ID) {
+          channel = interaction.guild.channels.cache.get(VOICE_LOUNGE_ID) || null;
+        }
+        if (!channel) {
+          await interaction.reply({ content: 'Join a voice channel first, then use /joinvc.', ephemeral: true });
+          return;
+        }
+        try {
+          const connection = joinVoiceChannel({
+            channelId: channel.id,
+            guildId: interaction.guild.id,
+            adapterCreator: interaction.guild.voiceAdapterCreator,
+            selfMute: true,
+            selfDeaf: true,
+          });
+          await entersState(connection, VoiceConnectionStatus.Ready, 15000);
+          await interaction.reply(`Joined **${channel.name}**. I am muted, listening.`);
+          console.log(`Joined voice channel ${channel.name} (${channel.id}) in ${interaction.guild.name}`);
+        } catch (err) {
+          console.error('Voice join failed:', err.message);
+          await interaction.reply({ content: 'Could not join the voice channel. Check my Connect permission.', ephemeral: true });
+        }
+        return;
+      }
+
+      if (interaction.commandName === 'leavevc') {
+        if (!interaction.guild) {
+          await interaction.reply({ content: 'Use this in a server, not DM.', ephemeral: true });
+          return;
+        }
+        const connection = getVoiceConnection(interaction.guild.id);
+        if (!connection) {
+          await interaction.reply({ content: 'I am not in a voice channel.', ephemeral: true });
+          return;
+        }
+        connection.destroy();
+        await interaction.reply('Left the voice channel.');
+        console.log(`Left voice channel in ${interaction.guild.name}`);
+        return;
       }
 
       if (interaction.commandName === 'demo') {

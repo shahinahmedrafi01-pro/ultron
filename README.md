@@ -15,6 +15,8 @@ No other environment variables are needed. Never commit a token to this repo.
 
 - `/ping` - check bot is online, shows latency
 - `/demo` - embed message with buttons demo
+- `/joinvc` - ULTRON joins your voice channel, muted and deafened (in HavenCraft, joins Voice Lounge if you are not in a VC)
+- `/leavevc` - ULTRON leaves the voice channel
 
 ## Discord Developer Portal
 
